@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Validate skill metadata and referenced files
+        run: |
+          python3 - <<'PY'
+          import pathlib, re
+
+          root = pathlib.Path(".")
+          text = (root / "SKILL.md").read_text()
+          m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
+          assert m, "SKILL.md missing YAML frontmatter"
+          fm = m.group(1)
+          assert re.search(r"^name:\s*faster-ci\s*$", fm, re.M), "frontmatter name must be faster-ci"
+          assert re.search(r"^description:\s*.+", fm, re.M), "frontmatter missing description"
+
+          refs = sorted(set(re.findall(r"`((?:references|scripts)/[A-Za-z0-9._-]+)`", text)))
+          assert refs, "expected references/scripts links in SKILL.md"
+          for rel in refs:
+              assert (root / rel).is_file(), f"missing referenced file: {rel}"
+          print("SKILL.md validated:", refs)
+          PY
+      - name: Validate and exercise helper scripts
+        run: |
+          python3 -m py_compile scripts/ci-times
+          python3 scripts/ci-times --help >/dev/null
+          bash -n scripts/repeat
+          shellcheck scripts/repeat
+          scripts/repeat -n 3 -- true
+          if scripts/repeat -n 2 -x -- false; then
+            echo "repeat should have failed on false" >&2
+            exit 1
+          fi
